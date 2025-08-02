@@ -1,69 +1,69 @@
 from pinecone import Pinecone
-from pinecone import ServerlessSpec
 import os
 from dotenv import load_dotenv
-from langchain.document_loaders import CSVLoader
 import pandas as pd
 from tqdm import tqdm
 from langchain_google_genai import GoogleGenerativeAIEmbeddings
+import time
 
-
+# Load environment variables
 load_dotenv()
 
+# API Keys
 pinecone_api_key = os.environ.get('PINECONE_API_KEY')
 google_api_key = os.environ.get('GOOGLE_API_KEY')
 
+# Initialize Pinecone
 pc = Pinecone(api_key=pinecone_api_key)
-index = pc.Index("YOUR-INDEX-NAME")
-
 index_name = "YOUR-INDEX-NAME"
 
-if index_name not in pc.list_indexes():
-    pc.create_index(
-    name=index_name,
-    dimension=768, # Replace with your model dimensions
-    metric="cosine", # Replace with your model metric
-    spec=ServerlessSpec(
-        cloud="aws",
-        region="us-east-1"
-    )
-    )
-
-index = pc.Index(index_name)
-
-loader = CSVLoader("rentals.csv")
-documents = loader.load()
-
+# Initialize index and embeddings
+index = pc.Index(name=index_name)
 embeddings = GoogleGenerativeAIEmbeddings(google_api_key=google_api_key, model="models/embedding-001")
 
-def query_embedding(query):
-    embedding = embeddings.embed_query(query)
-    return embedding
+# Load CSV (limit to 10,000 rows)
+df = pd.read_csv('animes.csv').head(10000)
+df = df.fillna("Unknown")
 
-df = pd.read_csv('rentals.csv')
+# Prepare and upload vectors
 batch_size = 20
 vectors = []
 
-index = pc.Index("python-index")
-
-for i,row in tqdm(df.iterrows(),total=df.shape[0]):
-    text = f"car{row['car_model']} costs {row['price_in_rupees']} has rental status {row['rental_status']}. has mileage {row['mileage']},model year{row['year']} and maintenance status{row['maintenance_status']} "
+for i, row in tqdm(df.iterrows(), total=len(df)):
+    clean_row = row.where(pd.notnull(row), None)
+    
+    text = (
+        f"anime {clean_row['title']} ({clean_row['alternative_title']}) is a {clean_row['type']} released in {clean_row['year']}, "
+        f"scored {clean_row['score']} with {clean_row['episodes']} episodes. Genres: {clean_row['genres']}. "
+        f"Detailed tags: {clean_row['genres_detailed']}."
+    )
     vector = embeddings.embed_query(text)
 
     metadata = {
-        "car_model": str(row["car_model"]),
-        "price_in_rupees": row["price_in_rupees"],
-        "rental_status": row["rental_status"],
-        "mileage": row["mileage"],
-        "year": row["year"],
-        "maintenance_status": row["maintenance_status"]
+    "title": str(clean_row["title"]),
+    "alternative_title": clean_row["alternative_title"],
+    "type": clean_row["type"],
+    "year": clean_row["year"],
+    "score": clean_row["score"],
+    "episodes": clean_row["episodes"],
+    "mal_url": clean_row["mal_url"],
+    "sequel": clean_row["sequel"],
+    "image_url": clean_row["image_url"],
+    "genres": clean_row["genres"],
+    "genres_detailed": clean_row["genres_detailed"]
     }
 
-    vectors.append((str(i), vector, metadata))
+
+    vectors.append({
+        "id": str(i),
+        "values": vector,
+        "metadata": metadata
+    })
 
     if len(vectors) >= batch_size:
         index.upsert(vectors)
         vectors = []
+        time.sleep(5)
 
 if vectors:
     index.upsert(vectors)
