@@ -1,10 +1,29 @@
-from insert_data import index
-from insert_data import google_api_key
+from dotenv import load_dotenv
 from langchain.memory import ConversationBufferMemory
 from langchain.prompts import PromptTemplate
 from langchain.chains import LLMChain
 from langchain_google_genai import ChatGoogleGenerativeAI
-from insert_data import query_embedding
+from langchain_google_genai import GoogleGenerativeAIEmbeddings
+import os
+from pinecone import Pinecone
+
+load_dotenv()
+
+# API Keys
+pinecone_api_key = os.environ.get('PINECONE_API_KEY')
+google_api_key = os.environ.get('GOOGLE_API_KEY')
+
+# Initialize Pinecone
+pc = Pinecone(api_key=pinecone_api_key)
+index_name = "YOUR-INDEX-NAME"
+
+# Initialize index and embeddings
+index = pc.Index(name=index_name)
+embeddings = GoogleGenerativeAIEmbeddings(google_api_key=google_api_key, model="models/embedding-001")
+
+def query_embedding(query):
+    embedding = embeddings.embed_query(query)
+    return embedding
 
 def query_pinecone(embedding):
     query_result = index.query(
@@ -14,23 +33,30 @@ def query_pinecone(embedding):
     )
     return query_result
 
-model = ChatGoogleGenerativeAI(api_key=google_api_key, model="llama3-8b-8192", temperature=0)
+model = ChatGoogleGenerativeAI(api_key=google_api_key, model="gemini-1.5-flash", temperature=0.7)
 
 memory = ConversationBufferMemory(memory_key="chat_history",input_key="query")
 
 def generate_response(query, query_result):
-    template = """
-    You are an FAQ bot that answers queries based on logical reasoning and retrieved data.
-    Provide answers in a way that is helpful and persuasive, without making it seem like an obvious sell.
+    template = """You are an intelligent anime recommendation assistant.
+When a user sends a query, you retrieve the most relevant anime reviews from a database of over 10,000 user-generated reviews spanning hundreds of shows.
+Use this retrieved review data to understand what kinds of shows match the user's taste, mood, or preferences.
 
-    **Chat History:**
-    {chat_history}
+Then, using logical reasoning and patterns in the review data, generate a persuasive yet natural recommendation for the best anime the user is likely to enjoy.
+Your recommendation should feel personal, well-informed, and avoid sounding like a sales pitch.
 
-    **User Query:** {query}
-    **Retrieved Info:** {query_result}
+Chat History:
+{chat_history}
 
-    Answer the query in a natural and engaging way while maintaining context.
-    """
+User Query:
+{query}
+
+Retrieved Reviews:
+{query_result}
+
+Based on the user's query and the retrieved reviews, suggest the most suitable anime. If multiple shows are relevant, briefly compare them and explain why one may be a better fit. Keep the tone helpful, natural, and engaging.
+"""
+  
     prompt = PromptTemplate(
         input_variables=["query", "query_result"],
         template=template
